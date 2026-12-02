@@ -54,3 +54,8 @@ morphe-desktop-*.jar
 
 # VS Code workspace state
 .vscode/
+
+# Local analysis output and reference APKs
+.work/
+refer-apk/
+decompiled/

@@ -51,7 +51,7 @@ Bundle `1.5.0` with the default patches passed sign-in, online maps, location, r
    | Field | Value |
    |---|---|
    | Name | `Google Maps for MicroG-RE` |
-   | Repository URL | `https://github.com/fangkampanat/gmaps-patches` |
+   | Repository URL | `https://github.com/kakazaro/gmaps-patches` |
 
 5. Click **Add**.
 6. In **Patch Sources**, select the circle on the right of this source to make it active, then click **Done**.
