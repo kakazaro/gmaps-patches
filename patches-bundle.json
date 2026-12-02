@@ -1,7 +1,7 @@
 {
-  "version": "1.5.1",
-  "download_url": "https://github.com/kakazaro/gmaps-patches/releases/download/v1.5.1/patches-1.5.1.mpp",
-  "created_at": "2026-12-02T02:50:59",
-  "description": "Support Google Maps 26.47 (fixes the Picture-in-picture setting hook). Use official MicroG-RE 7.3.0 for Google Maps and synthesized navigation speech, start Google TTS before guidance, skip the uncertified-device screen and avoid a crash when a location-settings dialog cannot open. Includes an opt-in Picture-in-picture setting in Maps Settings. Requires Morphe Desktop 1.19.0 or newer.",
+  "version": "1.5.2",
+  "download_url": "https://github.com/kakazaro/gmaps-patches/releases/download/v1.5.2/patches-1.5.2.mpp",
+  "created_at": "2026-12-02T03:02:30",
+  "description": "Enable the Picture-in-picture setting patch by default. Supports Google Maps 26.47. Use official MicroG-RE 7.3.0 for Google Maps and synthesized navigation speech, start Google TTS before guidance, skip the uncertified-device screen and avoid a crash when a location-settings dialog cannot open. Requires Morphe Desktop 1.19.0 or newer.",
   "signature_download_url": ""
 }

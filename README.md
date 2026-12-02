@@ -9,7 +9,7 @@ Patch Google Maps with [Morphe Desktop](https://github.com/MorpheApp/morphe-desk
 ## Patches list
 
 <!-- PATCHES_START -->
-[v1.5.1](https://github.com/kakazaro/gmaps-patches/releases/tag/v1.5.1) · 5 patches
+[v1.5.2](https://github.com/kakazaro/gmaps-patches/releases/tag/v1.5.2) · 5 patches
 
 Eligible versions: Any version.
 
@@ -61,7 +61,7 @@ Maps `26.47.00.1022347503`: all five patches apply with the Morphe CLI, and the 
 ## Patch Google Maps
 
 1. Drop a clean Google Maps APK onto **Drop APK here**, or click that area to browse for it.
-2. Check that the default patches are enabled: **Google Maps for MicroG-RE**, **Device certification fix** and **Navigation speech and TTS startup**. The other patches are optional.
+2. Check that the default patches are enabled: **Google Maps for MicroG-RE**, **Device certification fix**, **Navigation speech and TTS startup** and **Picture-in-picture setting**. The other patches are optional.
 3. Click **PATCH WITH DEFAULTS** and install the patched APK.
 
 ## Navigation voice
