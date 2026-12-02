@@ -323,6 +323,8 @@ private fun BytecodePatchContext.resolveSettingsRowEntry(root: Method, revamped:
         if (body.size != 2 || body.first().opcode != Opcode.IPUT_OBJECT || body.last().opcode != Opcode.RETURN_VOID) return@mapNotNull null
         val field = body.first().settingsField() ?: return@mapNotNull null
         if (field.type != method.parameterTypes[0].toString()) return@mapNotNull null
+        // 26.47: Preference gained an Object-typed setter that is not in the program's classes.
+        if (field.type == "Ljava/lang/Object;") return@mapNotNull null
         val type = classDefBy(field.type)
         val callback = type.methods.singleOrNull { it.parameterTypes == listOf(PREFERENCE) && it.returnType == "Z" &&
             AccessFlags.PUBLIC.isSet(it.accessFlags) && AccessFlags.ABSTRACT.isSet(it.accessFlags) } ?: return@mapNotNull null

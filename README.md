@@ -9,7 +9,7 @@ Patch Google Maps with [Morphe Desktop](https://github.com/MorpheApp/morphe-desk
 ## Patches list
 
 <!-- PATCHES_START -->
-[v1.5.0](https://github.com/fangkampanat/gmaps-patches/releases/tag/v1.5.0) · 5 patches
+[v1.5.1](https://github.com/kakazaro/gmaps-patches/releases/tag/v1.5.1) · 5 patches
 
 Eligible versions: Any version.
 
@@ -34,6 +34,8 @@ The patch accepts any Maps version and stops if a required hook is missing. Only
 ## Tested devices
 
 Bundle `1.5.0` with the default patches passed sign-in, online maps, location, routing, and voice guidance on an Android 16 phone with Maps `26.43.05.1002020710`, patched in Morphe Desktop `1.20.0`, with MicroG-RE `7.3.0`.
+
+Maps `26.47.00.1022347503`: all five patches apply with the Morphe CLI, and the patched APK was tested on a device with MicroG-RE `7.3.0`.
 
 ## Install MicroG-RE
 
