@@ -99,14 +99,21 @@ private class SelectionForm(
     val skipDynamic: List<Int>, // a set flag skips the dynamic creation
 ) : TtsForm
 
-/** Provider creation/merge [create, pairAt + 1]; [result] (relative to create) writes the pair's first argument. */
-private class CreationForm(override val name: String, override val shape: String, val result: Int) : TtsForm
+/**
+ * Provider creation/merge [create, pairAt + 1]; [result] (relative to create) writes the pair's first argument,
+ * [field] is the canned creation's field load and [dynamicOnlyGap] the distance from the canned-only call to the
+ * dynamic-only call. [nullDynamic] forms keep the missing provider as an explicit move of null (26.48).
+ */
+private class CreationForm(
+    override val name: String, override val shape: String, val result: Int, val field: Int,
+    val dynamicOnlyGap: Int = 3, val nullDynamic: Boolean = false,
+) : TtsForm
 
 private const val SELECTION_HEAD = """
     INVOKE_INTERFACE MOVE_RESULT_OBJECT IGET INVOKE_STATIC MOVE_RESULT CONST_4 IF_NEZ MOVE
     ADD_INT_LIT8 IF_EQZ IF_EQ INVOKE_INTERFACE MOVE_RESULT_OBJECT IGET_OBJECT IF_EQZ
     IGET_BOOLEAN IF_EQZ IGET_BOOLEAN"""
-// R8 picks the two sub-block forms independently: 26.36-26.39 goto/direct, 26.41-26.42 if-nez/moved, 26.43 if-nez/direct.
+// R8 picks the two sub-block forms independently: 26.36-26.39 goto/direct, 26.41-26.42 if-nez/moved, 26.43 if-nez/direct, 26.48 if-nez/null-moving.
 private val selectionForms = listOf(
     // 26.41-26.43: a set e flag branches straight to the canned creation.
     SelectionForm("e-flag if-nez", "$SELECTION_HEAD IF_NEZ IGET_BOOLEAN IF_NEZ", modeDefault = 6, toDynamicOnly = 9,
@@ -120,9 +127,15 @@ private const val CREATION_TAIL = """
     INVOKE_VIRTUAL MOVE_RESULT_OBJECT MOVE_OBJECT MOVE_OBJECT MOVE_OBJECT NEW_INSTANCE INVOKE_DIRECT IPUT_OBJECT"""
 private val creationForms = listOf(
     // 26.36-26.39 and 26.43: the dynamic result lands in the pair's first argument.
-    CreationForm("direct result", "INVOKE_VIRTUAL MOVE_RESULT_OBJECT $CREATION_TAIL", result = 1),
+    CreationForm("direct result", "INVOKE_VIRTUAL MOVE_RESULT_OBJECT $CREATION_TAIL", result = 1, field = 2),
     // 26.41-26.42: R8 moves it there from a temporary.
-    CreationForm("moved result", "INVOKE_VIRTUAL MOVE_RESULT_OBJECT MOVE_OBJECT $CREATION_TAIL", result = 2),
+    CreationForm("moved result", "INVOKE_VIRTUAL MOVE_RESULT_OBJECT MOVE_OBJECT $CREATION_TAIL", result = 2, field = 3),
+    // 26.48: the dynamic result goes straight to the pair, a skipped dynamic creation moves null (v2) into it, and the
+    // canned-only and dynamic-only paths each move null into the missing provider instead of swapping registers.
+    CreationForm("null-moving result", """
+        INVOKE_VIRTUAL MOVE_RESULT_OBJECT GOTO MOVE_OBJECT IGET_OBJECT INVOKE_VIRTUAL MOVE_RESULT_OBJECT GOTO
+        IGET_OBJECT INVOKE_VIRTUAL MOVE_RESULT_OBJECT MOVE_OBJECT GOTO INVOKE_VIRTUAL MOVE_RESULT_OBJECT MOVE_OBJECT
+        NEW_INSTANCE INVOKE_DIRECT IPUT_OBJECT""", result = 1, field = 4, dynamicOnlyGap = 4, nullDynamic = true),
 )
 
 /** Positions of the provider block that the caller's class-level checks use. */
@@ -138,10 +151,10 @@ internal fun recognizeTtsProviderBlock(factory: Method, h: List<Instruction>, ga
     val creation = layout.form("provider creation/merge", creationForms, create, pairAt + 2)
     val dynamicFactory = h[create].call() ?: throw PatchException("Missing dynamic provider factory")
     val resultAt = create + creation.result
-    val fieldAt = resultAt + 1
+    val fieldAt = create + creation.field
     val cannedAt = fieldAt + 1
     val cannedOnly = cannedAt + 4
-    val dynamicOnly = cannedOnly + 3
+    val dynamicOnly = cannedOnly + creation.dynamicOnlyGap
     val merge = pairAt - 1
     val dynamicRegs = h[create].regs()
     val cannedRegs = h[cannedAt].regs()
@@ -154,14 +167,22 @@ internal fun recognizeTtsProviderBlock(factory: Method, h: List<Instruction>, ga
         h[dynamicOnly].regs() == listOf(dynamicRegs[0], cannedRegs[1], dynamicRegs[2]) &&
         h[fieldAt].regs() == listOf(cannedRegs[4], dynamicRegs[0]) &&
         h[cannedOnly - 1].field() == h[fieldAt].field() && h[cannedOnly].call()?.same(h[cannedAt].call()) == true &&
-        h[cannedOnly].regs() == cannedRegs && h[cannedAt + 1].regs() == listOf(dynamicRegs[0]) &&
+        // 26.48 loads the field into the register that later takes null, so only the field register may differ.
+        h[cannedOnly].regs() == (if (creation.nullDynamic) cannedRegs.take(4) + h[cannedOnly - 1].regs().first() else cannedRegs) &&
+        h[cannedAt + 1].regs() == listOf(dynamicRegs[0]) &&
         h[cannedOnly + 1].regs() == listOf(dynamicRegs[0]) &&
         h[pairAt].regs() == listOf(h[merge].regs().single(), dynamicResult, dynamicRegs[0]) &&
         h[resultAt].regs() == listOf(dynamicResult) + copied &&
-        h[dynamicOnly + 1].regs() == listOf(dynamicRegs[0]) &&
-        h[dynamicOnly + 2].regs().getOrNull(1) == dynamicResult &&
-        h[dynamicOnly + 3].regs() == listOf(dynamicResult, dynamicRegs[0]) &&
-        h[dynamicOnly + 4].regs() == listOf(dynamicRegs[0], h[dynamicOnly + 2].regs().first()),
+        if (creation.nullDynamic) {
+            // Null lives in v2 (checked below); each path moves it into the provider that was not created.
+            h[create + 3].regs() == listOf(dynamicResult, dynamicRegs[1]) &&
+                h[cannedOnly + 2].regs() == listOf(dynamicResult, dynamicRegs[1]) &&
+                h[dynamicOnly + 1].regs() == listOf(dynamicResult) &&
+                h[dynamicOnly + 2].regs() == listOf(dynamicRegs[0], dynamicRegs[1])
+        } else h[dynamicOnly + 1].regs() == listOf(dynamicRegs[0]) &&
+            h[dynamicOnly + 2].regs().getOrNull(1) == dynamicResult &&
+            h[dynamicOnly + 3].regs() == listOf(dynamicResult, dynamicRegs[0]) &&
+            h[dynamicOnly + 4].regs() == listOf(dynamicRegs[0], h[dynamicOnly + 2].regs().first()),
         "provider operands")
     // The skipped block must not initialize any input needed by the both-provider path.
     val live = dynamicRegs + cannedRegs.take(4)
@@ -177,8 +198,8 @@ internal fun recognizeTtsProviderBlock(factory: Method, h: List<Instruction>, ga
         layout.target(gate + selection.toCannedOnly) == cannedOnly - 1 &&
         layout.target(gate + selection.modeDefault) == gate + selection.modeDefault + 2 &&
         selection.toFlagI.all { layout.target(gate + it) == gate + selection.flagI } &&
-        selection.skipDynamic.all { layout.target(gate + it) == fieldAt } &&
-        layout.target(cannedAt + 2) == merge && layout.target(cannedOnly + 2) == merge,
+        selection.skipDynamic.all { layout.target(gate + it) == if (creation.nullDynamic) fieldAt - 1 else fieldAt } &&
+        layout.target(cannedAt + 2) == merge && layout.target(dynamicOnly - 1) == merge,
         "provider branch relationships")
     return TtsProviderBlock("${selection.name}; ${creation.name}", fieldAt, cannedAt, merge)
 }
@@ -253,8 +274,20 @@ internal fun BytecodePatchContext.patchNavigationTts() {
         INVOKE_DIRECT_RANGE MOVE_OBJECT GOTO IGET_OBJECT NEW_INSTANCE SGET_OBJECT INVOKE_DIRECT CONST_STRING
         INVOKE_VIRTUAL RETURN_OBJECT
     """)
+    // 26.48: like the merged form, but the file stays in v4 (no copy before if-eqz), the constructed alert returns
+    // through a goto, and the shared null return is one `move-object v3, v2` before the final return-object v3.
+    val nullReturn = loggedAudio && g.shape("""
+        INVOKE_DIRECT MOVE_RESULT CONST_4 CONST_4 IF_EQZ INVOKE_VIRTUAL MOVE_RESULT_OBJECT IF_EQZ
+        INVOKE_VIRTUAL MOVE_RESULT_OBJECT CHECK_CAST IGET_OBJECT IGET_OBJECT IGET_OBJECT INVOKE_STATIC
+        MOVE_RESULT_OBJECT IGET_OBJECT INVOKE_VIRTUAL MOVE_RESULT_OBJECT IF_EQZ CONST_4 MOVE GOTO
+        MOVE MOVE_OBJECT IF_NEZ INVOKE_VIRTUAL MOVE_RESULT_OBJECT IF_EQZ INVOKE_VIRTUAL MOVE_RESULT_OBJECT
+        INVOKE_INTERFACE MOVE_RESULT_OBJECT IF_EQZ INVOKE_VIRTUAL MOVE_RESULT
+        IF_EQZ INVOKE_VIRTUAL MOVE_RESULT IF_EQZ IGET_OBJECT IGET_OBJECT IGET_OBJECT NEW_INSTANCE
+        INVOKE_DIRECT_RANGE GOTO IGET_OBJECT NEW_INSTANCE SGET_OBJECT INVOKE_DIRECT CONST_STRING
+        INVOKE_VIRTUAL MOVE_OBJECT RETURN_OBJECT
+    """)
     resolverLayout.require(!AccessFlags.STATIC.isSet(resolver.accessFlags) && resolver.implementation!!.tryBlocks.isEmpty() &&
-        if (loggedAudio) resolver.implementation!!.registerCount == 11 && (mergedReturn || g.shape("""
+        if (loggedAudio) resolver.implementation!!.registerCount == 11 && (mergedReturn || nullReturn || g.shape("""
             INVOKE_DIRECT MOVE_RESULT CONST_4 CONST_4 IF_EQZ INVOKE_VIRTUAL MOVE_RESULT_OBJECT IF_EQZ
             INVOKE_VIRTUAL MOVE_RESULT_OBJECT CHECK_CAST IGET_OBJECT IGET_OBJECT IGET_OBJECT INVOKE_STATIC
             MOVE_RESULT_OBJECT IGET_OBJECT INVOKE_VIRTUAL MOVE_RESULT_OBJECT IF_EQZ CONST_4 MOVE GOTO
@@ -273,8 +306,8 @@ internal fun BytecodePatchContext.patchNavigationTts() {
     """), "audio resolver")
     val dynamicAt = if (loggedAudio) 29 else 27
     val lookupAt = dynamicAt + 2
-    val fieldsAt = if (mergedReturn) 41 else if (loggedAudio) 42 else 39
-    val constructorAt = if (mergedReturn) 45 else if (loggedAudio) 46 else 42
+    val fieldsAt = if (nullReturn) 40 else if (mergedReturn) 41 else if (loggedAudio) 42 else 39
+    val constructorAt = if (nullReturn) 44 else if (mergedReturn) 45 else if (loggedAudio) 46 else 42
     val dynamicGetter = g[dynamicAt].call()!!
     val lookup = g[lookupAt].call()!!
     val firstField = g[fieldsAt].field()!!
@@ -293,16 +326,29 @@ internal fun BytecodePatchContext.patchNavigationTts() {
             val receiver = resolver.implementation!!.registerCount - 2
             eventField!!.definingClass == owner.type && g[dynamicAt].regs() == listOf(receiver) &&
                 g[dynamicAt + 1].regs() == listOf(0) && g[lookupAt].regs() == listOf(0, receiver + 1) &&
-                g[lookupAt + 1].regs() == listOf(0) && g[33].regs() == listOf(4, 0) &&
+                g[lookupAt + 1].regs() == listOf(if (nullReturn) 4 else 0) && (nullReturn || g[33].regs() == listOf(4, 0)) &&
                 g[fieldsAt].regs() == listOf(5, receiver) && g[fieldsAt + 1].regs() == listOf(6, receiver) &&
                 g[fieldsAt + 2].regs() == listOf(8, receiver) && g[constructorAt].regs() == listOf(3, 4, 5, 6, 7, 8) &&
                 g[2].regs() == listOf(1) && (g[2] as NarrowLiteralInstruction).narrowLiteral == 0 &&
                 g[3].regs() == listOf(2) && (g[3] as NarrowLiteralInstruction).narrowLiteral == 0 &&
                 g[20].regs() == listOf(1) && (g[20] as NarrowLiteralInstruction).narrowLiteral == 1 &&
-                g[21].regs() == listOf(7, 1) && g[23].regs() == listOf(7, 1) && g[24].regs() == listOf(0, 2) &&
+                g[21].regs() == listOf(7, 1) && g[23].regs() == listOf(7, 1) && g[24].regs() == listOf(if (nullReturn) 4 else 0, 2) &&
                 resolverLayout.target(4) == 23 && resolverLayout.target(7) == 23 && resolverLayout.target(19) == 21 &&
                 resolverLayout.target(22) == 25 && resolverLayout.target(25) == 33 && resolverLayout.target(28) == 33 &&
-                g[54].regs() == listOf(2) && if (mergedReturn) {
+                if (nullReturn) {
+                    // No file, unreadable file and the logged failure all reach 52, which returns null from v2.
+                    g[33].regs() == listOf(4) && resolverLayout.target(33) == 52 &&
+                        g[34].call()?.toString() == "Ljava/io/File;->exists()Z" && g[34].regs() == listOf(4) &&
+                        g[37].call()?.toString() == "Ljava/io/File;->canRead()Z" && g[37].regs() == listOf(4) &&
+                        g[36].regs() == g[35].regs() && g[39].regs() == g[38].regs() &&
+                        resolverLayout.target(36) == 46 && resolverLayout.target(39) == 46 &&
+                        g[43].regs() == listOf(3) && resolverLayout.target(45) == 53 &&
+                        g[52].regs() == listOf(3, 2) && g[53].regs() == listOf(3) &&
+                        g.indices.filter { g[it].opcode.setsRegister() &&
+                            ((g[it] as? OneRegisterInstruction)?.registerA == 2 ||
+                                g[it].opcode.setsWideRegister() && (g[it] as? OneRegisterInstruction)?.registerA == 1)
+                        } == listOf(3)
+                } else g[54].regs() == listOf(2) && if (mergedReturn) {
                     // No file, unreadable file and constructed alert all reach 54; v2 holds null until 46.
                     g[34].regs() == listOf(4) && resolverLayout.target(34) == 54 &&
                         g[35].call()?.toString() == "Ljava/io/File;->exists()Z" && g[35].regs() == listOf(4) &&
